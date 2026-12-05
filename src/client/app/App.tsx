@@ -1,28 +1,31 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { ChamberArrival } from '../components/ChamberArrival';
-import { EscapeScene } from '../components/EscapeScene';
-import { OpeningSequence } from '../components/OpeningSequence';
-import { TitleScreen } from '../components/TitleScreen';
-import { Hud } from '../components/Hud';
-import { SettingsPanel } from '../components/SettingsPanel';
-import { PatchDeck } from '../components/PatchDeck';
-import { WorldGrid } from '../components/WorldGrid';
-import { createInitialState, gameReducer } from '../game/gameReducer';
-import { getRoomBlueprint } from '../game/levels';
-import { startBedroomAudio } from '../game/bedroomAudio';
 import {
-  canActivateGlyph,
-  canActivateResonator,
-  canActivateTerminal,
-  canMove,
-  formatBindKey,
-  getAudioStatus,
-  getNextCrossTalkStage,
-  getNextPosition,
-  getTileAt,
-  isRoomExitUnlocked,
-} from '../game/rules';
-import type { BindKey, Direction, RoomId, Settings } from '../game/types';
+  canInteractDailyNodeA,
+  canInteractDailyNodeB,
+  canMoveDaily,
+  createInitialDailyState,
+  dailyGameReducer,
+  getDailyAudioStatus,
+  getDailyNextPosition,
+  getDailyTileAt,
+} from '../../shared/dailyEngine';
+import {
+  generateDailyPuzzle,
+  getUtcDateKey,
+  type DailyBindKey,
+  type DailyDirection,
+  type DailySettings,
+} from '../../shared/dailyGenerator';
+import { CampaignMode } from '../components/CampaignMode';
+import {
+  DailyCompleteModal,
+  formatResultCard,
+  type DailyCompleteStats,
+} from '../components/DailyCompleteModal';
+import { DailyHud } from '../components/DailyHud';
+import { DailyPatchDeck } from '../components/DailyPatchDeck';
+import { DailySettingsPanel } from '../components/DailySettingsPanel';
+import { DailyWorldGrid } from '../components/DailyWorldGrid';
 
 function isInteractiveControl(element: EventTarget | null): boolean {
   return (
@@ -37,9 +40,9 @@ function isInteractiveControl(element: EventTarget | null): boolean {
 
 type ToneKind = 'step' | 'blocked' | 'unlock' | 'win' | 'probe';
 
-const CANDIDATE_BIND_KEYS = new Set<BindKey>(['e', 'f', 'k']);
+const CANDIDATE_BIND_KEYS = new Set<DailyBindKey>(['e', 'f', 'k']);
 
-const KEY_TO_DIRECTION: Record<string, Direction> = {
+const KEY_TO_DIRECTION: Record<string, DailyDirection> = {
   w: 'up',
   arrowup: 'up',
   s: 'down',
@@ -50,57 +53,60 @@ const KEY_TO_DIRECTION: Record<string, Direction> = {
   arrowright: 'right',
 };
 
+function randomPracticeDateKey(seedOffset: number): string {
+  const base = Date.UTC(2027, 2, 1 + (seedOffset % 300));
+  return getUtcDateKey(new Date(base));
+}
+
 export function App() {
+  const [mode, setMode] = useState<'daily' | 'campaign'>('daily');
+  const [practiceCount, setPracticeCount] = useState(0);
+  const [practiceMode, setPracticeMode] = useState(false);
+
   const [state, dispatch] = useReducer(
-    gameReducer,
+    dailyGameReducer,
     undefined,
-    createInitialState
+    () => createInitialDailyState(generateDailyPuzzle(getUtcDateKey()))
   );
+
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [stats] = useState<DailyCompleteStats>({
+    streak: 0,
+    communityEscapes: 0,
+    bestTimeSeconds: null,
+    alreadyCompletedToday: false,
+    username: 'OP-01',
+  });
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+
   const sceneRef = useRef<HTMLElement | null>(null);
-  const startPlaying = useCallback(() => dispatch({ type: 'START_GAME' }), []);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const bedroomStopRef = useRef<(() => void) | null>(null);
-  const [bedroomSound, setBedroomSound] = useState(false);
-  const [voiceRoom, setVoiceRoom] = useState<RoomId | null>(null);
-  const silenceBedroom = useCallback(() => {
-    bedroomStopRef.current?.();
-    bedroomStopRef.current = null;
-    setBedroomSound(false);
-  }, []);
-  useEffect(() => () => bedroomStopRef.current?.(), []);
-  useEffect(() => {
-    if (state.phase !== 'intro' && state.phase !== 'cinematic') {
-      bedroomStopRef.current?.();
-      bedroomStopRef.current = null;
-    }
-  }, [state.phase]);
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
 
-  function returnToTitle() {
-    silenceBedroom();
-    setVoiceRoom(null);
-    setSettingsOpen(false);
-    dispatch({ type: 'RESTART_GAME' });
-  }
+  // Live timer while playing
+  useEffect(() => {
+    if (mode !== 'daily' || state.phase !== 'playing' || settingsOpen) return;
+    const id = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [mode, state.phase, settingsOpen]);
 
-  function playConsoleTone(kind: ToneKind, customSettings?: Settings) {
-    const activeSettings = customSettings ?? stateRef.current.settings;
-    if (activeSettings.muted || activeSettings.volume <= 0) {
-      return;
-    }
+  function playConsoleTone(kind: ToneKind, customSettings?: DailySettings) {
+    const active = customSettings ?? stateRef.current.settings;
+    if (active.muted || active.volume <= 0) return;
 
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
-      if (!AudioCtx) {
-        return;
-      }
+      if (!AudioCtx) return;
       if (!audioCtxRef.current) {
         audioCtxRef.current = new AudioCtx();
       }
@@ -108,11 +114,10 @@ export function App() {
       if (ctx.state === 'suspended') {
         void ctx.resume();
       }
-
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      const maxGain = Math.min(0.07, (activeSettings.volume / 100) * 0.065);
+      const maxGain = Math.min(0.07, (active.volume / 100) * 0.065);
 
       if (kind === 'step') {
         osc.type = 'triangle';
@@ -143,7 +148,7 @@ export function App() {
         osc.start(now);
         osc.stop(now + 0.23);
       } else if (kind === 'probe') {
-        const status = getAudioStatus(activeSettings);
+        const status = getDailyAudioStatus(active, stateRef.current.puzzle);
         osc.type = status === 'STABLE' ? 'sine' : 'triangle';
         const freq =
           status === 'STABLE' ? 440 : status === 'TOO LOW' ? 260 : 620;
@@ -156,28 +161,26 @@ export function App() {
         osc.stop(now + 0.065);
       }
     } catch {
-      // Ignore Web Audio errors in headless or restricted environments
+      // Ignore Web Audio errors
     }
   }
 
   const triggerMove = useCallback(
-    (direction: Direction) => {
+    (direction: DailyDirection) => {
       const current = stateRef.current;
-      if (current.phase !== 'playing' || settingsOpen) {
-        return;
-      }
-      const room = getRoomBlueprint(current.room);
-      const target = getNextPosition(current.position, direction);
-      const allowed = canMove(room, target, current.progress, current.settings);
-      const tile = getTileAt(room, target, current.settings);
+      if (current.phase !== 'playing' || settingsOpen) return;
+      const target = getDailyNextPosition(current.position, direction);
+      const allowed = canMoveDaily(
+        current.puzzle,
+        target,
+        current.stage,
+        current.settings
+      );
+      const tile = getDailyTileAt(current.puzzle, target, current.settings);
 
-      if (!allowed) {
-        playConsoleTone('blocked');
-      } else if (tile === 'exit') {
-        playConsoleTone(current.room === 'finale' ? 'win' : 'unlock');
-      } else {
-        playConsoleTone('step');
-      }
+      if (!allowed) playConsoleTone('blocked');
+      else if (tile === 'exit') playConsoleTone('win');
+      else playConsoleTone('step');
 
       dispatch({ type: 'MOVE', direction });
     },
@@ -186,64 +189,24 @@ export function App() {
 
   const triggerInteract = useCallback(() => {
     const current = stateRef.current;
-    if (current.phase !== 'playing' || settingsOpen) {
-      return;
-    }
-    const room = getRoomBlueprint(current.room);
+    if (current.phase !== 'playing' || settingsOpen) return;
     const willUnlock =
-      (current.room === 'display' &&
-        canActivateGlyph(
-          current.position,
-          room.nodePosition,
-          current.settings,
-          current.progress
-        )) ||
-      (current.room === 'audio' &&
-        canActivateResonator(
-          current.position,
-          room.nodePosition,
-          current.settings,
-          current.progress
-        )) ||
-      (current.room === 'controls' &&
-        canActivateTerminal(
-          current.position,
-          room.nodePosition,
-          current.settings,
-          current.progress
-        )) ||
-      (current.room === 'crosstalk' &&
-        getNextCrossTalkStage(
-          room,
-          current.position,
-          current.settings,
-          current.progress
-        ) !== current.progress.crossTalkStage);
-
+      canInteractDailyNodeA(current) || canInteractDailyNodeB(current);
     playConsoleTone(willUnlock ? 'unlock' : 'blocked');
     dispatch({ type: 'INTERACT' });
   }, [settingsOpen]);
 
-  const bindLabel = formatBindKey(state.settings.interactKey);
-  const currentChamber = getRoomBlueprint(state.room);
-
   useEffect(() => {
-    if (state.phase !== 'playing') {
-      return;
-    }
+    if (mode !== 'daily' || state.phase !== 'playing') return;
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.altKey || event.ctrlKey || event.metaKey) {
-        return;
-      }
-
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
       const key = event.key.toLowerCase();
       if (key === 'escape' && !settingsOpen && !event.repeat) {
         event.preventDefault();
         setSettingsOpen(true);
         return;
       }
-
       if (
         settingsOpen ||
         event.isComposing ||
@@ -252,7 +215,6 @@ export function App() {
       ) {
         return;
       }
-
       const direction = KEY_TO_DIRECTION[key];
       if (direction) {
         event.preventDefault();
@@ -260,137 +222,157 @@ export function App() {
       } else if (key === stateRef.current.settings.interactKey) {
         event.preventDefault();
         triggerInteract();
-      } else if (CANDIDATE_BIND_KEYS.has(key as BindKey)) {
+      } else if (CANDIDATE_BIND_KEYS.has(key as DailyBindKey)) {
         event.preventDefault();
         playConsoleTone('blocked');
-        dispatch({ type: 'REJECT_UNBOUND_KEY', key: key as BindKey });
+        dispatch({ type: 'REJECT_UNBOUND_KEY', key: key as DailyBindKey });
       }
     }
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [state.phase, settingsOpen, triggerMove, triggerInteract]);
+  }, [mode, state.phase, settingsOpen, triggerMove, triggerInteract]);
 
   useEffect(() => {
-    if (state.phase === 'playing' && !settingsOpen) {
+    if (mode === 'daily' && state.phase === 'playing' && !settingsOpen) {
       sceneRef.current?.focus({ preventScroll: true });
     }
-  }, [state.phase, settingsOpen]);
+  }, [mode, state.phase, settingsOpen]);
 
-  if (state.phase === 'cinematic') {
-    return (
-      <OpeningSequence
-        state={state}
-        onComplete={startPlaying}
-        onSilenceBedroom={silenceBedroom}
-      />
-    );
+  function resetToTodayDaily() {
+    setPracticeMode(false);
+    setSettingsOpen(false);
+    setShareStatus(null);
+    setElapsedSeconds(0);
+    dispatch({ type: 'RESET', puzzle: generateDailyPuzzle(getUtcDateKey()) });
   }
 
-  if (state.phase === 'intro') {
-    return (
-      <TitleScreen
-        onStart={() => {
-          setBedroomSound(false);
-          dispatch({ type: 'START_INTRO' });
-        }}
-        soundEnabled={bedroomSound}
-        onToggleSound={() => {
-          if (bedroomStopRef.current) silenceBedroom();
-          else {
-            bedroomStopRef.current = startBedroomAudio();
-            setBedroomSound(Boolean(bedroomStopRef.current));
-          }
-        }}
-      />
-    );
+  function startPracticeSeed() {
+    const nextOffset = practiceCount + 1;
+    setPracticeCount(nextOffset);
+    setPracticeMode(true);
+    setSettingsOpen(false);
+    setShareStatus(null);
+    setElapsedSeconds(0);
+    dispatch({
+      type: 'RESET',
+      puzzle: generateDailyPuzzle(randomPracticeDateKey(nextOffset)),
+    });
   }
 
-  if (state.phase === 'won') {
-    return <EscapeScene onReplay={returnToTitle} />;
+  async function handleCopyResult() {
+    const text = formatResultCard(state, elapsedSeconds, stats.streak);
+    try {
+      await navigator.clipboard.writeText(text);
+      setShareStatus('Calibration card copied to clipboard.');
+    } catch {
+      setShareStatus(text);
+    }
   }
 
-  const settingControls = {
-    activeRoom: state.room,
-    settings: state.settings,
-    feedback: state.feedback,
+  function handleShareToThread() {
+    setSharing(true);
+    setShareStatus('Result card formatted locally (Reddit API wired in Phase 3).');
+    setSharing(false);
+  }
+
+  if (mode === 'campaign') {
+    return <CampaignMode onExitCampaign={() => setMode('daily')} />;
+  }
+
+  const dailyControls = {
     onBrightnessChange: (value: number) =>
       dispatch({ type: 'SET_BRIGHTNESS', value }),
     onVolumeChange: (value: number) => {
-      if (value > 0 && !state.settings.muted && !voiceRoom) {
-        setVoiceRoom(state.room);
-      }
       playConsoleTone('probe', { ...state.settings, volume: value });
       dispatch({ type: 'SET_VOLUME', value });
     },
     onToggleMute: () => {
-      const nextSettings = gameReducer(state, { type: 'TOGGLE_MUTE' }).settings;
-      if (!nextSettings.muted && nextSettings.volume > 0 && !voiceRoom) {
-        setVoiceRoom(state.room);
-      }
-      playConsoleTone('probe', nextSettings);
+      const next = dailyGameReducer(state, { type: 'TOGGLE_MUTE' }).settings;
+      playConsoleTone('probe', next);
       dispatch({ type: 'TOGGLE_MUTE' });
     },
-    onInteractKeyChange: (value: BindKey) =>
+    onInteractKeyChange: (value: DailyBindKey) =>
       dispatch({ type: 'SET_INTERACT_KEY', value }),
-    onWindowModeChange: (value: Settings['windowMode']) =>
+    onWindowModeChange: (value: DailySettings['windowMode']) =>
       dispatch({ type: 'SET_WINDOW_MODE', value }),
   };
 
   return (
-    <div className="game-screen" data-phase="playing">
-      <Hud
-        chamber={currentChamber}
-        settings={state.settings}
-        progress={state.progress}
+    <div className="game-screen" data-phase={state.phase}>
+      <DailyHud
+        state={state}
+        elapsedSeconds={elapsedSeconds}
+        streak={stats.streak}
+        practiceMode={practiceMode}
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <main
         ref={sceneRef}
         className="game-world"
         tabIndex={0}
-        aria-label="Chamber. Move with WASD or arrow keys. Open settings with Escape."
+        aria-label="Daily Calibration Chamber. Move with WASD or arrow keys. Open settings with Escape."
         onPointerDown={(event) => {
           if (!settingsOpen && !isInteractiveControl(event.target)) {
             sceneRef.current?.focus({ preventScroll: true });
           }
         }}
       >
-        <WorldGrid
-          chamber={currentChamber}
-          position={state.position}
-          settings={state.settings}
-          progress={state.progress}
+        <DailyWorldGrid
+          state={state}
           onMove={triggerMove}
           onInteract={triggerInteract}
         />
-        <ChamberArrival
-          key={state.room}
-          room={state.room}
-          bindLabel={bindLabel}
-          voiceRestored={voiceRoom === state.room && !settingsOpen}
-          complete={isRoomExitUnlocked(
-            state.room,
-            state.progress,
-            state.settings
-          )}
-          onReturnToWorld={() =>
-            sceneRef.current?.focus({ preventScroll: true })
-          }
-        />
       </main>
 
-      <PatchDeck
-        {...settingControls}
+      <DailyPatchDeck
+        state={state}
+        {...dailyControls}
         onReturnToWorld={() => sceneRef.current?.focus({ preventScroll: true })}
       />
 
       {settingsOpen && (
-        <SettingsPanel
-          {...settingControls}
+        <DailySettingsPanel
+          state={state}
+          practiceMode={practiceMode}
+          {...dailyControls}
           onClose={() => setSettingsOpen(false)}
-          onRestart={returnToTitle}
-          onReturnToIntro={returnToTitle}
+          onResetDaily={() => {
+            setSettingsOpen(false);
+            setElapsedSeconds(0);
+            setShareStatus(null);
+            dispatch({ type: 'RESET' });
+          }}
+          onStartPractice={startPracticeSeed}
+          onReturnToDaily={resetToTodayDaily}
+          onOpenCampaign={() => {
+            setSettingsOpen(false);
+            setMode('campaign');
+          }}
+        />
+      )}
+
+      {state.phase === 'won' && (
+        <DailyCompleteModal
+          state={state}
+          elapsedSeconds={elapsedSeconds}
+          practiceMode={practiceMode}
+          stats={{
+            ...stats,
+            communityEscapes: Math.max(1, stats.communityEscapes),
+          }}
+          shareStatus={shareStatus}
+          sharing={sharing}
+          onCopyResult={() => {
+            void handleCopyResult();
+          }}
+          onShareToThread={handleShareToThread}
+          onReplayDaily={() => {
+            setElapsedSeconds(0);
+            setShareStatus(null);
+            dispatch({ type: 'RESET' });
+          }}
+          onStartPractice={startPracticeSeed}
         />
       )}
     </div>
