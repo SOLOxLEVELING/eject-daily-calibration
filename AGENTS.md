@@ -1,52 +1,37 @@
-You are writing a Devvit web application that will be executed on Reddit.com.
+# AGENTS.md — EJECT // Daily Calibration (Devvit Web)
 
-## Tech Stack
+You are porting and transforming **EJECT: Settings Are the Dungeon** from `/Users/adnan/Developer/Hack/Projects/eject` (READ-ONLY) into **EJECT // Daily Calibration**, a Reddit-native daily puzzle game built on **Devvit Web** for **Reddit Game of the Day 2026**.
 
-- **Frontend**: React 19, Tailwind CSS 4, Vite
-- **Backend**: Node.js v22 serverless environment (Devvit), Hono, TRPC
-- **Communication**: tRPC v11 for end-to-end type safety
+## Autonomy & Safety Protocol
 
-## Layout & Architecture
+- **Autonomous Overnight Mode:** Work continuously through all assigned phases without stopping to ask for confirmation. Make pragmatic engineering decisions and log them in `MORNING_REPORT.md`.
+- **Source Protection:** NEVER modify, delete, or commit anything inside `/Users/adnan/Developer/Hack/Projects/eject`.
+- **No Interactive/Deploy Commands:** NEVER run `devvit login`, `devvit playtest`, `devvit upload`, or `git push`.
+- **Clean Checkpoints:** Commit locally on your feature branch after each completed phase. Never leave a broken build.
 
-- `/src/server`: **Backend Code**. This runs in a secure, serverless environment.
-  - `trpc.ts`: Defines the API router and procedures.
-  - `index.ts`: Main server entry point (Hono app).
-  - Access `redis`, `reddit`, and `context` here via `@devvit/web/server`.
-- `/src/client`: **Frontend Code**. This is executed inside of an iFrame on reddit.com
-  - To add an entrypoint, create a HTML file and add to the mapping inside of `devvit.json`
-  - Entrypoints:
-    - `game.html`: The main React entry point (Expanded View).
-    - `splash.html`: The initial React entry point (Inline View). This will be shown in the reddit.com feed. Please keep it fast and keep heavy dependencies inside of `game.html`
-- `/src/shared`: **Shared Code**. Code to share between the client and server
+## Architecture & Devvit Web Rules
 
-## Frontend
+- **Stack:** React 19 + TypeScript + Vite + plain CSS + local SVG + optional Web Audio API. Do NOT add game engines, routers, or heavy UI component libraries.
+- **Devvit Layout:** Keep game UI in `src/client/`, Node/Hono/Express API routes in `src/server/` (prefixed with `/api/`), and shared deterministic puzzle logic in `src/shared/`.
+- **Persistence:** Replace all `localStorage` usage with `@devvit/server` Redis via `/api/*` endpoints (for daily state, streaks, and community completion counts).
+- **Zero External Client Requests:** Devvit's CSP blocks external URLs. All assets, SVGs, and system fonts must be 100% local.
+- **Settings Scope:** Settings affect **only the in-game world**, never OS or browser settings.
 
-### Rules
+## Experience & Gameplay Contract
 
-- Instead of `window.location` or `window.assign`, use `navigateTo` from `@devvit/web/client`
+- **Daily Hero Experience:** Launch directly into today's deterministic **Daily Calibration** (seeded by UTC `YYYY-MM-DD`, 1–3 minutes to solve).
+- **Core Mechanics:** Preserve EJECT's signature settings mechanics (Brightness, Audio/Mute resonance, Keybind authorization, Window Mode aperture, Cross-Talk relay).
+- **Mobile + Desktop Webview:** The entire game (grid, Patch Deck, touch D-pad, Interact button) must fit inside both desktop and 390px mobile Reddit webviews with **zero scrolling** (`100dvh`, `overflow: hidden`). Every puzzle must be 100% solvable via touch without a physical keyboard.
+- **Accessibility & Focus:** Keep essential walls, props, and text legible at minimum in-game brightness. Respect `prefers-reduced-motion`, gate Web Audio behind a user gesture, and block world movement when Settings or Patch Deck controls have focus.
+- **Zero Softlocks:** Every generated daily seed must be verified solvable via Vitest; settings changes must never trap OP-01 in an unwinnable state.
 
-### Limitations
+## Aesthetic Rules (Preserved from EJECT V2)
 
-- `window.alert`: Use `showToast` or `showForm` from `@devvit/web/client`
-- File downloads: Use clipboard API with `showToast` to confirm
-- Geolocation, camera, microphone, and notifications web APIs: No alternatives
-- Inline script tags inside of `html` files: Use a script tag and separate js/ts file
+- Keep EJECT's **restrained industrial palette** (charcoal, warm off-white, dusty sage, warning orange) with layered scene composition and unmistakable silhouettes.
+- **No generic AI styling:** No decorative gradients, glassmorphism, stock imagery, fake cyberpunk clutter, or in-game emoji iconography.
+- Give diegetic clues, not literal walkthroughs or hard-coded numeric solutions in the HUD.
 
-## Commands
+## Release Target
 
-- `npm run type-check`: Check typescript types
-- `npm run lint`: Check the linter
-- `npm run test -- my-file-name`: Run tests isolated to a file
-
-## Code Style
-
-- Prefer type aliases over interfaces when writing typescript
-- Prefer named exports over default exports
-- Never cast typescript types
-
-## Global Rules
-
-- You may find code that references blocks or `@devvit/public-api` while building a feature. Do NOT use this code as this project is configured to use Devvit web only.
-- Whenever you add an endpoint for a new menu item action, ensure that you've added the corresponding mapping to `devvit.json` so that it is properly registered
-
-Docs: https://developers.reddit.com/docs/llms.txt.
+- **Hackathon Deadline:** December 8, 2026, 6:00 PM PST (December 9, 7:30 AM IST).
+- A clean, playable, build-passing Daily Calibration loop with Redis streaks is always better than half-finished extra features.
