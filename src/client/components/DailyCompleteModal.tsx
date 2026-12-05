@@ -1,5 +1,5 @@
 import type { DailyGameState } from '../../shared/dailyEngine';
-import { formatDuration } from './DailyHud';
+import { formatDuration } from '../../shared/dailyFormat';
 
 export type DailyCompleteStats = {
   streak: number;
@@ -21,20 +21,6 @@ type DailyCompleteModalProps = {
   onReplayDaily: () => void;
   onStartPractice: () => void;
 };
-
-export function formatResultCard(
-  state: DailyGameState,
-  elapsedSeconds: number,
-  streak: number
-): string {
-  const { puzzle } = state;
-  const tags = [
-    puzzle.nodeAMechanic.toUpperCase(),
-    puzzle.barrierKind.toUpperCase(),
-    puzzle.nodeBMechanic.toUpperCase(),
-  ].join(' -> ');
-  return `EJECT // Daily Calibration #${puzzle.puzzleNumber} (${puzzle.dateKey})\nEscaped in ${formatDuration(elapsedSeconds)} · ${state.moves} moves · ${state.tweaks} tweaks · Streak: ${Math.max(1, streak)}\nSystems: [${tags}]`;
-}
 
 export function DailyCompleteModal({
   state,

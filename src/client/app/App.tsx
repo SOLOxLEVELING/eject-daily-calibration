@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { showToast } from '@devvit/web/client';
 import {
   canInteractDailyNodeA,
   canInteractDailyNodeB,
@@ -9,6 +10,7 @@ import {
   getDailyNextPosition,
   getDailyTileAt,
 } from '../../shared/dailyEngine';
+import { formatDailyResultCard } from '../../shared/dailyFormat';
 import {
   generateDailyPuzzle,
   getUtcDateKey,
@@ -17,15 +19,12 @@ import {
   type DailySettings,
 } from '../../shared/dailyGenerator';
 import { CampaignMode } from '../components/CampaignMode';
-import {
-  DailyCompleteModal,
-  formatResultCard,
-  type DailyCompleteStats,
-} from '../components/DailyCompleteModal';
+import { DailyCompleteModal } from '../components/DailyCompleteModal';
 import { DailyHud } from '../components/DailyHud';
 import { DailyPatchDeck } from '../components/DailyPatchDeck';
 import { DailySettingsPanel } from '../components/DailySettingsPanel';
 import { DailyWorldGrid } from '../components/DailyWorldGrid';
+import { useDailyState } from '../hooks/useDailyState';
 
 function isInteractiveControl(element: EventTarget | null): boolean {
   return (
@@ -63,23 +62,42 @@ export function App() {
   const [practiceCount, setPracticeCount] = useState(0);
   const [practiceMode, setPracticeMode] = useState(false);
 
+  const { dailyState, recordCompletion, shareToRedditThread } = useDailyState();
+
   const [state, dispatch] = useReducer(
     dailyGameReducer,
     undefined,
     () => createInitialDailyState(generateDailyPuzzle(getUtcDateKey()))
   );
 
+  // Sync to server-authoritative UTC date if needed when dailyState arrives
+  useEffect(() => {
+    if (
+      !practiceMode &&
+      dailyState.dateKey !== state.puzzle.dateKey &&
+      state.moves === 0 &&
+      state.tweaks === 0 &&
+      state.phase === 'playing'
+    ) {
+      dispatch({
+        type: 'RESET',
+        puzzle: generateDailyPuzzle(dailyState.dateKey),
+      });
+    }
+  }, [
+    dailyState.dateKey,
+    practiceMode,
+    state.moves,
+    state.phase,
+    state.puzzle.dateKey,
+    state.tweaks,
+  ]);
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [stats] = useState<DailyCompleteStats>({
-    streak: 0,
-    communityEscapes: 0,
-    bestTimeSeconds: null,
-    alreadyCompletedToday: false,
-    username: 'OP-01',
-  });
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const recordedWinRef = useRef<string | null>(null);
 
   const sceneRef = useRef<HTMLElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -96,6 +114,30 @@ export function App() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [mode, state.phase, settingsOpen]);
+
+  // Record completion once per win in Daily mode
+  useEffect(() => {
+    if (mode !== 'daily' || practiceMode || state.phase !== 'won') return;
+    const winKey = `${state.puzzle.dateKey}:${state.moves}:${elapsedSeconds}`;
+    if (recordedWinRef.current === state.puzzle.dateKey) return;
+    recordedWinRef.current = state.puzzle.dateKey;
+    void recordCompletion({
+      dateKey: state.puzzle.dateKey,
+      timeSeconds: Math.max(1, elapsedSeconds),
+      moves: state.moves,
+      tweaks: state.tweaks,
+    });
+    void winKey;
+  }, [
+    elapsedSeconds,
+    mode,
+    practiceMode,
+    recordCompletion,
+    state.moves,
+    state.phase,
+    state.puzzle.dateKey,
+    state.tweaks,
+  ]);
 
   function playConsoleTone(kind: ToneKind, customSettings?: DailySettings) {
     const active = customSettings ?? stateRef.current.settings;
@@ -244,7 +286,10 @@ export function App() {
     setSettingsOpen(false);
     setShareStatus(null);
     setElapsedSeconds(0);
-    dispatch({ type: 'RESET', puzzle: generateDailyPuzzle(getUtcDateKey()) });
+    dispatch({
+      type: 'RESET',
+      puzzle: generateDailyPuzzle(dailyState.dateKey),
+    });
   }
 
   function startPracticeSeed() {
@@ -261,19 +306,43 @@ export function App() {
   }
 
   async function handleCopyResult() {
-    const text = formatResultCard(state, elapsedSeconds, stats.streak);
+    const text = formatDailyResultCard({
+      puzzle: state.puzzle,
+      timeSeconds: Math.max(1, elapsedSeconds),
+      moves: state.moves,
+      tweaks: state.tweaks,
+      streak: Math.max(1, dailyState.streak),
+    });
     try {
       await navigator.clipboard.writeText(text);
       setShareStatus('Calibration card copied to clipboard.');
+      try {
+        showToast('Result copied to clipboard');
+      } catch {
+        // Ignore outside Devvit
+      }
     } catch {
       setShareStatus(text);
     }
   }
 
-  function handleShareToThread() {
+  async function handleShareToThread() {
     setSharing(true);
-    setShareStatus('Result card formatted locally (Reddit API wired in Phase 3).');
-    setSharing(false);
+    try {
+      const response = await shareToRedditThread({
+        dateKey: state.puzzle.dateKey,
+        timeSeconds: Math.max(1, elapsedSeconds),
+        moves: state.moves,
+        tweaks: state.tweaks,
+      });
+      if (response) {
+        setShareStatus(response.message);
+      } else {
+        await handleCopyResult();
+      }
+    } finally {
+      setSharing(false);
+    }
   }
 
   if (mode === 'campaign') {
@@ -303,7 +372,7 @@ export function App() {
       <DailyHud
         state={state}
         elapsedSeconds={elapsedSeconds}
-        streak={stats.streak}
+        streak={dailyState.streak}
         practiceMode={practiceMode}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -358,15 +427,20 @@ export function App() {
           elapsedSeconds={elapsedSeconds}
           practiceMode={practiceMode}
           stats={{
-            ...stats,
-            communityEscapes: Math.max(1, stats.communityEscapes),
+            streak: Math.max(1, dailyState.streak),
+            communityEscapes: Math.max(1, dailyState.communityEscapes),
+            bestTimeSeconds: dailyState.bestTimeSeconds,
+            alreadyCompletedToday: dailyState.completedToday,
+            username: dailyState.username,
           }}
           shareStatus={shareStatus}
           sharing={sharing}
           onCopyResult={() => {
             void handleCopyResult();
           }}
-          onShareToThread={handleShareToThread}
+          onShareToThread={() => {
+            void handleShareToThread();
+          }}
           onReplayDaily={() => {
             setElapsedSeconds(0);
             setShareStatus(null);

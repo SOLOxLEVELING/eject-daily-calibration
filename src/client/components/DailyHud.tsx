@@ -1,4 +1,5 @@
 import type { DailyGameState } from '../../shared/dailyEngine';
+import { formatDuration } from '../../shared/dailyFormat';
 
 type DailyHudProps = {
   state: DailyGameState;
@@ -7,13 +8,6 @@ type DailyHudProps = {
   practiceMode: boolean;
   onOpenSettings: () => void;
 };
-
-export function formatDuration(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
 
 export function DailyHud({
   state,
@@ -37,7 +31,10 @@ export function DailyHud({
   }
 
   return (
-    <header className="hud-bar daily-hud-bar" aria-label="Daily calibration status">
+    <header
+      className="hud-bar daily-hud-bar"
+      aria-label="Daily calibration status"
+    >
       <div className="hud-identity">
         <span className="hud-badge">EJECT</span>
         <h1 className="hud-chamber">
