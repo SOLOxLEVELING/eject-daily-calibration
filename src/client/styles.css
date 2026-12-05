@@ -20,7 +20,9 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html, body {
+html, body, #root {
+  height: 100%;
+  overflow: hidden;
   margin: 0;
   background: var(--bg-chassis);
   color: var(--ink-paper);
@@ -507,24 +509,38 @@ kbd { font-family: var(--font-mono); font-size: 0.8em; }
 }
 
 @media (max-width: 900px) {
-  .patch-deck { position: relative; flex-shrink: 0; right: auto; bottom: auto; width: auto; margin: 0 12px 10px; padding: 6px 8px; }
-  .patch-instruments { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 8px; }
+  .patch-deck { position: relative; flex-shrink: 0; right: auto; bottom: auto; width: auto; margin: 0 10px 8px; padding: 6px 8px; }
+  .patch-instruments { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; gap: 6px 8px; }
   .patch-expansion[open] { grid-column: 1 / -1; }
-  .patch-expanded-controls { position: static; width: auto; max-height: 30dvh; margin-top: 8px; padding: 10px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .patch-expanded-controls { position: static; width: auto; max-height: 28dvh; margin-top: 6px; padding: 10px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
   .patch-expanded-controls p { grid-column: 1 / -1; }
-  .game-world .nearby-interaction { bottom: 60px; }
+  .game-world .nearby-interaction { position: static; right: auto; bottom: auto; max-width: none; }
 }
 
 @media (max-width: 640px) {
-  .patch-dial label { flex-wrap: wrap; gap: 0 4px; }
-  .game-world .nearby-interaction { left: 12px; right: 12px; max-width: none; }
+  .patch-dial label { flex-wrap: wrap; gap: 0 4px; font-size: 0.72rem; }
+  .patch-heading { font-size: 0.72rem; gap: 8px; }
+  .patch-signal { font-size: 0.68rem; }
+  .patch-tuning-meter { width: 54px; margin: 0 5px; }
+  .patch-mute { padding: 5px 7px; font-size: 0.72rem; min-height: 34px; }
+  .game-world .nearby-interaction { position: static; left: auto; right: auto; max-width: none; }
   .game-world .chamber-arrival { top: auto; bottom: 200px; }
-  .hud-bar { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
-  .hud-identity { gap: 10px; }
-  .hud-chamber { flex-direction: column; gap: 2px; font-size: 0.9rem; }
-  .hud-progress { font-size: 0.65rem; }
-  .hud-objective { grid-row: 2; grid-column: 1 / -1; text-align: left; }
-  .settings-shortcut kbd { margin-left: 4px; }
+  .hud-bar { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 8px 12px; }
+  .hud-identity { gap: 8px; }
+  .hud-badge { font-size: 1rem; }
+  .hud-chamber { flex-direction: column; gap: 1px; font-size: 0.85rem; }
+  .hud-progress { font-size: 0.62rem; }
+  .hud-objective { grid-row: 2; grid-column: 1 / -1; text-align: left; font-size: 0.76rem; }
+  .hud-right-group { gap: 6px; }
+  .hud-timer { font-size: 0.7rem; }
+  .settings-shortcut { padding: 6px 10px; font-size: 0.76rem; }
+  .settings-shortcut kbd, .movement-hint, .interact-action-btn kbd { display: none; }
+  .room-scene { gap: 8px; padding: 0 10px 6px; }
+  .dpad-btn { width: 42px; height: 42px; font-size: 1rem; }
+  .interact-action-btn { min-height: 42px; padding: 8px 14px; font-size: 0.82rem; }
+  .soundgate-status, .watcher-status { font-size: 0.45rem; padding: 1px 3px; }
+  .daily-complete-card { padding: 18px; gap: 10px; }
+  .daily-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tile-wall { border-bottom-width: 4px; }
   .tile-wall[data-wall-face='true'] { border-bottom-width: 8px; }
   .tile-wall::before, .tile-wall::after { display: none; }

@@ -7,10 +7,18 @@ import { Operator } from './components/Operator';
 import { useDailyState } from './hooks/useDailyState';
 import { generateDailyPuzzle, getUtcDateKey } from '../shared/dailyGenerator';
 
+function getSafeContextUsername(): string | null {
+  try {
+    return context.username ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export const Splash = () => {
   const { dailyState } = useDailyState();
   const puzzle = generateDailyPuzzle(dailyState.dateKey || getUtcDateKey());
-  const username = context.username ?? dailyState.username ?? 'OP-01';
+  const username = getSafeContextUsername() ?? dailyState.username ?? 'OP-01';
 
   return (
     <main className="eject-splash" aria-labelledby="splash-title">

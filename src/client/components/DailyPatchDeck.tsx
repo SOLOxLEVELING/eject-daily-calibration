@@ -94,9 +94,25 @@ export function DailyPatchDeck({
         >
           Mute: {settings.muted ? 'ON' : 'OFF'}
         </button>
-        <details className="patch-expansion" open={frameAvailable}>
+        {frameAvailable && (
+          <button
+            id="daily-patch-frame-toggle"
+            type="button"
+            aria-pressed={settings.windowMode === 'borderless'}
+            aria-label="Toggle Window Mode"
+            onClick={() =>
+              onWindowModeChange(
+                settings.windowMode === 'framed' ? 'borderless' : 'framed'
+              )
+            }
+            className="patch-mute"
+          >
+            Frame: {settings.windowMode === 'framed' ? 'FRAMED' : 'OPEN'}
+          </button>
+        )}
+        <details className="patch-expansion">
           <summary aria-controls="daily-patch-expanded-controls">
-            More <span>[{settings.interactKey.toUpperCase()}]</span>
+            Key <span>[{settings.interactKey.toUpperCase()}]</span>
           </summary>
           <div
             id="daily-patch-expanded-controls"
