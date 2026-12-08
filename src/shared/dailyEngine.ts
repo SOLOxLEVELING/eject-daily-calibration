@@ -51,8 +51,8 @@ export type DailyGameAction =
 
 export const DAILY_DEFAULT_SETTINGS: DailySettings = {
   brightness: 20,
-  volume: 20,
-  muted: true,
+  volume: 25,
+  muted: false,
   interactKey: 'e',
   windowMode: 'framed',
 };

@@ -8,6 +8,11 @@ import { SettingsPanel } from './SettingsPanel';
 import { TitleScreen } from './TitleScreen';
 import { WorldGrid } from './WorldGrid';
 import { startBedroomAudio } from '../game/bedroomAudio';
+import {
+  playConsoleTone,
+  unlockConsoleAudio,
+  type ConsoleToneKind,
+} from '../game/consoleAudio';
 import { createInitialState, gameReducer } from '../game/gameReducer';
 import { getRoomBlueprint } from '../game/levels';
 import {
@@ -35,8 +40,6 @@ function isInteractiveControl(element: EventTarget | null): boolean {
   );
 }
 
-type ToneKind = 'step' | 'blocked' | 'unlock' | 'win' | 'probe';
-
 const CANDIDATE_BIND_KEYS = new Set<BindKey>(['e', 'f', 'k']);
 
 const KEY_TO_DIRECTION: Record<string, Direction> = {
@@ -59,7 +62,6 @@ export function CampaignMode({ onExitCampaign }: { onExitCampaign: () => void })
   const [settingsOpen, setSettingsOpen] = useState(false);
   const sceneRef = useRef<HTMLElement | null>(null);
   const startPlaying = useCallback(() => dispatch({ type: 'START_GAME' }), []);
-  const audioCtxRef = useRef<AudioContext | null>(null);
   const bedroomStopRef = useRef<(() => void) | null>(null);
   const [bedroomSound, setBedroomSound] = useState(false);
   const [voiceRoom, setVoiceRoom] = useState<RoomId | null>(null);
@@ -80,6 +82,16 @@ export function CampaignMode({ onExitCampaign }: { onExitCampaign: () => void })
     stateRef.current = state;
   }, [state]);
 
+  useEffect(() => {
+    const unlock = () => unlockConsoleAudio();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
   function returnToTitle() {
     silenceBedroom();
     setVoiceRoom(null);
@@ -87,75 +99,13 @@ export function CampaignMode({ onExitCampaign }: { onExitCampaign: () => void })
     dispatch({ type: 'RESTART_GAME' });
   }
 
-  function playConsoleTone(kind: ToneKind, customSettings?: Settings) {
+  function triggerTone(kind: ConsoleToneKind, customSettings?: Settings) {
     const activeSettings = customSettings ?? stateRef.current.settings;
-    if (activeSettings.muted || activeSettings.volume <= 0) {
-      return;
-    }
-
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new AudioCtx();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') {
-        void ctx.resume();
-      }
-
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const maxGain = Math.min(0.07, (activeSettings.volume / 100) * 0.065);
-
-      if (kind === 'step') {
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(240, now);
-        gain.gain.setValueAtTime(maxGain * 0.5, now);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.045);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.05);
-      } else if (kind === 'blocked') {
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(110, now);
-        gain.gain.setValueAtTime(maxGain * 0.65, now);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.095);
-      } else if (kind === 'unlock' || kind === 'win') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(440, now);
-        osc.frequency.setValueAtTime(kind === 'win' ? 660 : 554.37, now + 0.07);
-        gain.gain.setValueAtTime(maxGain, now);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.23);
-      } else if (kind === 'probe') {
-        const status = getAudioStatus(activeSettings);
-        osc.type = status === 'STABLE' ? 'sine' : 'triangle';
-        const freq =
-          status === 'STABLE' ? 440 : status === 'TOO LOW' ? 260 : 620;
-        osc.frequency.setValueAtTime(freq, now);
-        gain.gain.setValueAtTime(maxGain * 0.45, now);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.06);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.065);
-      }
-    } catch {
-      // Ignore Web Audio errors
-    }
+    playConsoleTone(kind, {
+      muted: activeSettings.muted,
+      volume: activeSettings.volume,
+      probeStatus: getAudioStatus(activeSettings),
+    });
   }
 
   const triggerMove = useCallback(
@@ -167,10 +117,10 @@ export function CampaignMode({ onExitCampaign }: { onExitCampaign: () => void })
       const allowed = canMove(room, target, current.progress, current.settings);
       const tile = getTileAt(room, target, current.settings);
 
-      if (!allowed) playConsoleTone('blocked');
+      if (!allowed) triggerTone('blocked');
       else if (tile === 'exit')
-        playConsoleTone(current.room === 'finale' ? 'win' : 'unlock');
-      else playConsoleTone('step');
+        triggerTone(current.room === 'finale' ? 'win' : 'unlock');
+      else triggerTone('step');
 
       dispatch({ type: 'MOVE', direction });
     },
@@ -211,7 +161,7 @@ export function CampaignMode({ onExitCampaign }: { onExitCampaign: () => void })
           current.progress
         ) !== current.progress.crossTalkStage);
 
-    playConsoleTone(willUnlock ? 'unlock' : 'blocked');
+    triggerTone(willUnlock ? 'unlock' : 'blocked');
     dispatch({ type: 'INTERACT' });
   }, [settingsOpen]);
 
@@ -246,7 +196,7 @@ export function CampaignMode({ onExitCampaign }: { onExitCampaign: () => void })
         triggerInteract();
       } else if (CANDIDATE_BIND_KEYS.has(key as BindKey)) {
         event.preventDefault();
-        playConsoleTone('blocked');
+        triggerTone('blocked');
         dispatch({ type: 'REJECT_UNBOUND_KEY', key: key as BindKey });
       }
     }
@@ -313,7 +263,7 @@ export function CampaignMode({ onExitCampaign }: { onExitCampaign: () => void })
       if (value > 0 && !state.settings.muted && !voiceRoom) {
         setVoiceRoom(state.room);
       }
-      playConsoleTone('probe', { ...state.settings, volume: value });
+      triggerTone('probe', { ...state.settings, volume: value });
       dispatch({ type: 'SET_VOLUME', value });
     },
     onToggleMute: () => {
@@ -321,7 +271,7 @@ export function CampaignMode({ onExitCampaign }: { onExitCampaign: () => void })
       if (!nextSettings.muted && nextSettings.volume > 0 && !voiceRoom) {
         setVoiceRoom(state.room);
       }
-      playConsoleTone('probe', nextSettings);
+      triggerTone('probe', nextSettings);
       dispatch({ type: 'TOGGLE_MUTE' });
     },
     onInteractKeyChange: (value: BindKey) =>

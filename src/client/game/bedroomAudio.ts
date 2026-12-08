@@ -30,9 +30,14 @@ export function createBedroomSamples(sampleRate: number) {
 
 export function startBedroomAudio(): (() => void) | null {
   let context: AudioContext | undefined;
+  let stopped = false;
   try {
-    if (!window.AudioContext) return null;
-    context = new AudioContext();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return null;
+    context = new AudioCtx();
     const buffer = context.createBuffer(
       1,
       context.sampleRate * 8,
@@ -42,12 +47,35 @@ export function startBedroomAudio(): (() => void) | null {
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
-    source.connect(context.destination);
-    source.start();
+
+    const gain = context.createGain();
+    gain.gain.value = 3.2;
+    source.connect(gain);
+    gain.connect(context.destination);
+
     const stop = () => {
+      stopped = true;
+      document.removeEventListener('visibilitychange', onVisibility);
       void context?.close().catch(() => {});
     };
-    void context.resume().catch(stop);
+
+    const onVisibility = () => {
+      if (!context || stopped) return;
+      if (document.hidden) {
+        void context.suspend().catch(() => {});
+      } else {
+        void context.resume().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    void context
+      .resume()
+      .then(() => {
+        if (!stopped) source.start();
+      })
+      .catch(stop);
+
     return stop;
   } catch {
     void context?.close().catch(() => {});

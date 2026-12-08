@@ -24,6 +24,11 @@ import { DailyHud } from '../components/DailyHud';
 import { DailyPatchDeck } from '../components/DailyPatchDeck';
 import { DailySettingsPanel } from '../components/DailySettingsPanel';
 import { DailyWorldGrid } from '../components/DailyWorldGrid';
+import {
+  playConsoleTone,
+  unlockConsoleAudio,
+  type ConsoleToneKind,
+} from '../game/consoleAudio';
 import { useDailyState } from '../hooks/useDailyState';
 
 function isInteractiveControl(element: EventTarget | null): boolean {
@@ -36,8 +41,6 @@ function isInteractiveControl(element: EventTarget | null): boolean {
     )
   );
 }
-
-type ToneKind = 'step' | 'blocked' | 'unlock' | 'win' | 'probe';
 
 const CANDIDATE_BIND_KEYS = new Set<DailyBindKey>(['e', 'f', 'k']);
 
@@ -102,11 +105,20 @@ export function App() {
   const recordedWinRef = useRef<string | null>(null);
 
   const sceneRef = useRef<HTMLElement | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  useEffect(() => {
+    const unlock = () => unlockConsoleAudio();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   useEffect(() => {
     if (mode !== 'daily' || state.phase !== 'playing' || settingsOpen) return;
@@ -137,72 +149,13 @@ export function App() {
     state.tweaks,
   ]);
 
-  function playConsoleTone(kind: ToneKind, customSettings?: DailySettings) {
+  function triggerTone(kind: ConsoleToneKind, customSettings?: DailySettings) {
     const active = customSettings ?? stateRef.current.settings;
-    if (active.muted || active.volume <= 0) return;
-
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!audioCtxRef.current) {
-        audioCtxRef.current = new AudioCtx();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') {
-        void ctx.resume();
-      }
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const maxGain = Math.min(0.07, (active.volume / 100) * 0.065);
-
-      if (kind === 'step') {
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(240, now);
-        gain.gain.setValueAtTime(maxGain * 0.5, now);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.045);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.05);
-      } else if (kind === 'blocked') {
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(110, now);
-        gain.gain.setValueAtTime(maxGain * 0.65, now);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.095);
-      } else if (kind === 'unlock' || kind === 'win') {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(440, now);
-        osc.frequency.setValueAtTime(kind === 'win' ? 660 : 554.37, now + 0.07);
-        gain.gain.setValueAtTime(maxGain, now);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.23);
-      } else if (kind === 'probe') {
-        const status = getDailyAudioStatus(active, stateRef.current.puzzle);
-        osc.type = status === 'STABLE' ? 'sine' : 'triangle';
-        const freq =
-          status === 'STABLE' ? 440 : status === 'TOO LOW' ? 260 : 620;
-        osc.frequency.setValueAtTime(freq, now);
-        gain.gain.setValueAtTime(maxGain * 0.45, now);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.06);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.065);
-      }
-    } catch {
-      // Ignore Web Audio errors
-    }
+    playConsoleTone(kind, {
+      muted: active.muted,
+      volume: active.volume,
+      probeStatus: getDailyAudioStatus(active, stateRef.current.puzzle),
+    });
   }
 
   const triggerMove = useCallback(
@@ -218,12 +171,12 @@ export function App() {
       );
       const tile = getDailyTileAt(current.puzzle, target, current.settings);
 
-      if (!allowed) playConsoleTone('blocked');
+      if (!allowed) triggerTone('blocked');
       else if (tile === 'exit') {
-        playConsoleTone(
+        triggerTone(
           current.sectorIndex >= current.sectors.length - 1 ? 'win' : 'unlock'
         );
-      } else playConsoleTone('step');
+      } else triggerTone('step');
 
       dispatch({ type: 'MOVE', direction });
     },
@@ -235,7 +188,7 @@ export function App() {
     if (current.phase !== 'playing' || settingsOpen) return;
     const willUnlock =
       canInteractDailyNodeA(current) || canInteractDailyNodeB(current);
-    playConsoleTone(willUnlock ? 'unlock' : 'blocked');
+    triggerTone(willUnlock ? 'unlock' : 'blocked');
     dispatch({ type: 'INTERACT' });
   }, [settingsOpen]);
 
@@ -267,7 +220,7 @@ export function App() {
         triggerInteract();
       } else if (CANDIDATE_BIND_KEYS.has(key as DailyBindKey)) {
         event.preventDefault();
-        playConsoleTone('blocked');
+        triggerTone('blocked');
         dispatch({ type: 'REJECT_UNBOUND_KEY', key: key as DailyBindKey });
       }
     }
@@ -355,12 +308,12 @@ export function App() {
     onBrightnessChange: (value: number) =>
       dispatch({ type: 'SET_BRIGHTNESS', value }),
     onVolumeChange: (value: number) => {
-      playConsoleTone('probe', { ...state.settings, volume: value });
+      triggerTone('probe', { ...state.settings, volume: value });
       dispatch({ type: 'SET_VOLUME', value });
     },
     onToggleMute: () => {
       const next = dailyGameReducer(state, { type: 'TOGGLE_MUTE' }).settings;
-      playConsoleTone('probe', next);
+      triggerTone('probe', next);
       dispatch({ type: 'TOGGLE_MUTE' });
     },
     onInteractKeyChange: (value: DailyBindKey) =>
