@@ -20,6 +20,7 @@ type DailyCompleteModalProps = {
   onShareToThread: () => void;
   onReplayDaily: () => void;
   onStartPractice: () => void;
+  onOpenCampaign: () => void;
 };
 
 export function DailyCompleteModal({
@@ -33,8 +34,9 @@ export function DailyCompleteModal({
   onShareToThread,
   onReplayDaily,
   onStartPractice,
+  onOpenCampaign,
 }: DailyCompleteModalProps) {
-  const { puzzle } = state;
+  const { puzzle, sectors } = state;
 
   return (
     <div
@@ -46,12 +48,12 @@ export function DailyCompleteModal({
       <section className="daily-complete-card">
         <p className="panel-index">
           {practiceMode
-            ? `PRACTICE CHAMBER // SEED ${puzzle.dateKey}`
+            ? `PRACTICE RUN // SEED ${puzzle.dateKey}`
             : `DAILY CALIBRATION #${puzzle.puzzleNumber} // ${puzzle.dateKey}`}
         </p>
         <h2 id="daily-complete-title">CONTAINMENT BYPASSED</h2>
         <p className="daily-complete-sub">
-          {puzzle.title} cleared by {stats.username}.
+          All {sectors.length} sectors cleared by {stats.username}.
         </p>
 
         <div className="daily-metrics-grid">
@@ -78,9 +80,8 @@ export function DailyCompleteModal({
         </div>
 
         <p className="daily-circuit-summary">
-          Route: {puzzle.nodeAMechanic.toUpperCase()} →{' '}
-          {puzzle.barrierKind.toUpperCase()} →{' '}
-          {puzzle.nodeBMechanic.toUpperCase()}
+          Systems cleared: Brightness · Audio · Keybind · Watcher · Silence ·
+          Frame
           {stats.bestTimeSeconds !== null
             ? ` · Best today: ${formatDuration(stats.bestTimeSeconds)}`
             : ''}
@@ -120,7 +121,15 @@ export function DailyCompleteModal({
             onClick={onStartPractice}
             data-testid="practice-next-btn"
           >
-            Practice Seed
+            Practice Run
+          </button>
+          <button
+            type="button"
+            className="console-btn"
+            onClick={onOpenCampaign}
+            data-testid="complete-story-btn"
+          >
+            Original Story (6)
           </button>
           <button
             type="button"

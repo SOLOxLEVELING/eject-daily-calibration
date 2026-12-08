@@ -4,6 +4,7 @@ import type {
   DailyDirection,
   DailyMachineKind,
   DailyPuzzleBlueprint,
+  DailyRunBlueprint,
   DailySettings,
   DailyTileKind,
 } from './dailyGenerator';
@@ -12,7 +13,16 @@ export type DailyStage = 'unlinked' | 'routed' | 'powered';
 export type DailyPhase = 'playing' | 'won';
 export type DailyAudioStatus = 'MUTED' | 'TOO LOW' | 'STABLE' | 'TOO HIGH';
 
+export type DailyFinaleChecks = {
+  optical: boolean;
+  audio: boolean;
+  controls: boolean;
+  allAligned: boolean;
+};
+
 export type DailyGameState = {
+  sectors: readonly DailyPuzzleBlueprint[];
+  sectorIndex: number;
   puzzle: DailyPuzzleBlueprint;
   phase: DailyPhase;
   position: DailyCoordinates;
@@ -24,7 +34,11 @@ export type DailyGameState = {
 };
 
 export type DailyGameAction =
-  | { type: 'RESET'; puzzle?: DailyPuzzleBlueprint | undefined }
+  | {
+      type: 'RESET';
+      puzzle?: DailyPuzzleBlueprint | undefined;
+      sectors?: DailyRunBlueprint | undefined;
+    }
   | { type: 'MOVE'; direction: DailyDirection }
   | { type: 'INTERACT' }
   | { type: 'REJECT_UNBOUND_KEY'; key: DailyBindKey }
@@ -80,6 +94,21 @@ export function isDailyKeyAuthorized(
   return interactKey === puzzle.thresholds.requiredKey;
 }
 
+export function getDailyFinaleChecks(
+  settings: DailySettings,
+  puzzle: DailyPuzzleBlueprint
+): DailyFinaleChecks {
+  const optical = isDailyBrightnessAligned(settings.brightness, puzzle);
+  const audio = isDailyAudioAligned(settings, puzzle);
+  const controls = isDailyKeyAuthorized(settings.interactKey, puzzle);
+  return {
+    optical,
+    audio,
+    controls,
+    allAligned: optical && audio && controls,
+  };
+}
+
 export function isDailyMachineReady(
   mechanic: DailyMachineKind,
   settings: DailySettings,
@@ -93,6 +122,16 @@ export function isDailyMachineReady(
     case 'controls':
       return isDailyKeyAuthorized(settings.interactKey, puzzle);
   }
+}
+
+export function isDailyExitOpen(
+  puzzle: DailyPuzzleBlueprint,
+  stage: DailyStage,
+  settings: DailySettings
+): boolean {
+  if (stage !== 'powered') return false;
+  if (!puzzle.isFinale) return true;
+  return getDailyFinaleChecks(settings, puzzle).allAligned;
 }
 
 export function isDailyAdjacent(
@@ -156,7 +195,7 @@ export function canMoveDaily(
   const tile = getDailyTileAt(puzzle, target, settings);
   if (!tile) return false;
   if (tile === 'floor') return true;
-  if (tile === 'exit') return stage === 'powered';
+  if (tile === 'exit') return isDailyExitOpen(puzzle, stage, settings);
   return false;
 }
 
@@ -192,6 +231,8 @@ export function createInitialDailyState(
   puzzle: DailyPuzzleBlueprint
 ): DailyGameState {
   return {
+    sectors: [puzzle],
+    sectorIndex: 0,
     puzzle,
     phase: 'playing',
     position: { ...puzzle.spawn },
@@ -200,6 +241,24 @@ export function createInitialDailyState(
     moves: 0,
     tweaks: 0,
     feedback: `DAILY CALIBRATION #${puzzle.puzzleNumber} // ROUTE WEST RECEIVER TO POWER EAST RELAY.`,
+  };
+}
+
+export function createInitialDailyRunState(
+  sectors: DailyRunBlueprint
+): DailyGameState {
+  const first = sectors[0];
+  return {
+    sectors,
+    sectorIndex: 0,
+    puzzle: first,
+    phase: 'playing',
+    position: { ...first.spawn },
+    settings: { ...DAILY_DEFAULT_SETTINGS },
+    stage: 'unlinked',
+    moves: 0,
+    tweaks: 0,
+    feedback: `SECTOR 01/03 // ${first.title}: ROUTE WEST NODE TO POWER EAST.`,
   };
 }
 
@@ -218,6 +277,26 @@ function describeMechanicNeeded(
   return `REBIND INTERACT TO [${puzzle.thresholds.requiredKey.toUpperCase()}]`;
 }
 
+function describeFinaleMissing(
+  settings: DailySettings,
+  puzzle: DailyPuzzleBlueprint
+): string {
+  const checks = getDailyFinaleChecks(settings, puzzle);
+  const missing: string[] = [];
+  if (!checks.optical) {
+    missing.push(`BRIGHTNESS ≥ ${puzzle.thresholds.brightnessThreshold}%`);
+  }
+  if (!checks.audio) {
+    missing.push(
+      `AUDIO ${puzzle.thresholds.audioMin}–${puzzle.thresholds.audioMax}% UNMUTED`
+    );
+  }
+  if (!checks.controls) {
+    missing.push(`KEY [${puzzle.thresholds.requiredKey.toUpperCase()}]`);
+  }
+  return `FINALE LOCK ACTIVE // ALIGN LIVE: ${missing.join(' + ')}.`;
+}
+
 export function dailyGameReducer(
   state: DailyGameState,
   action: DailyGameAction
@@ -227,7 +306,16 @@ export function dailyGameReducer(
 
   switch (action.type) {
     case 'RESET':
-      return createInitialDailyState(action.puzzle ?? state.puzzle);
+      if (action.sectors) {
+        return createInitialDailyRunState(action.sectors);
+      }
+      if (action.puzzle) {
+        return createInitialDailyState(action.puzzle);
+      }
+      if (state.sectors.length === 3) {
+        return createInitialDailyRunState(state.sectors as DailyRunBlueprint);
+      }
+      return createInitialDailyState(state.puzzle);
 
     case 'REJECT_UNBOUND_KEY': {
       if (state.phase !== 'playing') return state;
@@ -266,6 +354,12 @@ export function dailyGameReducer(
           };
         }
         if (resolvedTile === 'exit') {
+          if (state.stage === 'powered' && puzzle.isFinale) {
+            return {
+              ...state,
+              feedback: describeFinaleMissing(state.settings, puzzle),
+            };
+          }
           return {
             ...state,
             feedback:
@@ -294,7 +388,9 @@ export function dailyGameReducer(
             ...state,
             feedback:
               state.stage === 'powered'
-                ? 'EAST NODE POWERED // STEP ONTO THE OPEN EXIT.'
+                ? puzzle.isFinale
+                  ? describeFinaleMissing(state.settings, puzzle)
+                  : 'EAST NODE POWERED // STEP ONTO THE OPEN EXIT.'
                 : state.stage === 'unlinked'
                   ? 'NO CARRIER // ACTIVATE THE WEST NODE FIRST.'
                   : isDailyMachineReady(
@@ -313,6 +409,24 @@ export function dailyGameReducer(
       }
 
       if (resolvedTile === 'exit') {
+        const nextSectorIndex = state.sectorIndex + 1;
+        const nextPuzzle = state.sectors[nextSectorIndex];
+        if (nextPuzzle) {
+          return {
+            ...state,
+            sectorIndex: nextSectorIndex,
+            puzzle: nextPuzzle,
+            position: { ...nextPuzzle.spawn },
+            stage: 'unlinked',
+            moves: state.moves + 1,
+            settings:
+              nextPuzzle.barrierKind === 'frame'
+                ? { ...state.settings, windowMode: 'framed' }
+                : state.settings,
+            feedback: `SECTOR 0${nextSectorIndex + 1}/0${state.sectors.length} // ${nextPuzzle.title}.`,
+          };
+        }
+
         return {
           ...state,
           position: target,
@@ -323,7 +437,10 @@ export function dailyGameReducer(
       }
 
       let feedback = `OP-01 // (X:0${target.x}, Y:0${target.y})`;
-      if (isDailyAdjacent(target, puzzle.nodeAPosition) && state.stage === 'unlinked') {
+      if (
+        isDailyAdjacent(target, puzzle.nodeAPosition) &&
+        state.stage === 'unlinked'
+      ) {
         feedback = isDailyMachineReady(
           puzzle.nodeAMechanic,
           state.settings,
@@ -349,7 +466,9 @@ export function dailyGameReducer(
         isDailyAdjacent(target, puzzle.exitPosition) &&
         state.stage === 'powered'
       ) {
-        feedback = 'EXIT GATE OPEN // STEP ONTO EXIT TO COMPLETE CALIBRATION.';
+        feedback = isDailyExitOpen(puzzle, state.stage, state.settings)
+          ? 'EXIT GATE OPEN // STEP ONTO EXIT TO PROCEED.'
+          : describeFinaleMissing(state.settings, puzzle);
       }
 
       return {
@@ -377,11 +496,15 @@ export function dailyGameReducer(
       }
 
       if (canInteractDailyNodeB(state)) {
+        const exitOpen = isDailyExitOpen(puzzle, 'powered', state.settings);
         return {
           ...state,
           stage: 'powered',
-          feedback:
-            'CIRCUIT POWERED // EXIT GATE RELEASED — WALK TO EXIT TO ESCAPE.',
+          feedback: puzzle.isFinale
+            ? exitOpen
+              ? 'FINALE GATE OPEN // ALL SYSTEMS LIVE — STEP ONTO THE EXIT.'
+              : `CIRCUIT POWERED // ${describeFinaleMissing(state.settings, puzzle)}`
+            : 'CIRCUIT POWERED // EXIT GATE RELEASED — WALK TO EXIT TO ADVANCE.',
         };
       }
 
@@ -400,7 +523,9 @@ export function dailyGameReducer(
           ...state,
           feedback:
             state.stage === 'powered'
-              ? 'EXIT ALREADY POWERED // WALK ONTO THE EXIT.'
+              ? isDailyExitOpen(puzzle, state.stage, state.settings)
+                ? 'EXIT ALREADY POWERED // WALK ONTO THE EXIT.'
+                : describeFinaleMissing(state.settings, puzzle)
               : state.stage === 'unlinked'
                 ? 'NO CARRIER // ROUTE THE WEST NODE FIRST.'
                 : `EAST NODE // ${describeMechanicNeeded(puzzle.nodeBMechanic, puzzle, state.settings)}.`,

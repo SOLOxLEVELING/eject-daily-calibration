@@ -96,9 +96,23 @@ kbd { font-family: var(--font-mono); font-size: 0.8em; }
 .hud-chamber { display: flex; align-items: baseline; gap: 12px; margin: 0; font-size: 1rem; font-weight: 500; }
 .hud-progress { color: var(--accent-sage); font-family: var(--font-mono); font-size: 0.72rem; white-space: nowrap; }
 .hud-objective { margin: 0; color: var(--ink-secondary); font-size: 0.9rem; text-align: center; }
-.hud-right-group { display: flex; align-items: center; gap: 12px; }
+.hud-right-group { display: flex; align-items: center; gap: 8px; }
 .hud-timer { font-family: var(--font-mono); font-size: 0.78rem; color: var(--accent-sage); white-space: nowrap; }
+.hud-story-btn { padding: 7px 10px; font-size: 0.76rem; color: var(--ink-secondary); }
 .patch-stage-pill { font-family: var(--font-mono); font-size: 0.72rem; color: var(--ink-paper); background: var(--bg-recessed); padding: 1px 6px; border: 1px solid var(--line-subtle); }
+.finale-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.finale-pill {
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-recessed);
+  color: var(--accent-orange);
+}
+.finale-pill[data-ready="true"] {
+  border-color: rgba(141, 168, 146, 0.55);
+  color: var(--accent-sage);
+}
 .campaign-wrapper { position: relative; height: 100vh; height: 100dvh; overflow: hidden; }
 .campaign-back-btn { position: absolute; z-index: 10; top: 16px; left: 16px; }
 .daily-complete-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: rgba(6, 8, 9, 0.82); }
@@ -533,6 +547,7 @@ kbd { font-family: var(--font-mono); font-size: 0.8em; }
   .hud-objective { grid-row: 2; grid-column: 1 / -1; text-align: left; font-size: 0.76rem; }
   .hud-right-group { gap: 6px; }
   .hud-timer { font-size: 0.7rem; }
+  .hud-story-btn { padding: 6px 8px; font-size: 0.72rem; }
   .settings-shortcut { padding: 6px 10px; font-size: 0.76rem; }
   .settings-shortcut kbd, .movement-hint, .interact-action-btn kbd { display: none; }
   .room-scene { gap: 8px; padding: 0 10px 6px; }

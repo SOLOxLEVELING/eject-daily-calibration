@@ -26,7 +26,7 @@ export const Splash = () => {
         <div className="splash-header">
           <span className="hud-badge">EJECT</span>
           <span className="splash-tag">
-            DAILY CALIBRATION #{puzzle.puzzleNumber}
+            DAILY CALIBRATION #{puzzle.puzzleNumber} · 3 SECTORS
           </span>
         </div>
 
@@ -38,7 +38,7 @@ export const Splash = () => {
             <h1 id="splash-title">{puzzle.title}</h1>
             <p className="splash-pitch">
               Settings are the dungeon. Tune brightness, audio, keybinds, and
-              window mode to escape.
+              window mode across 3 daily sectors to escape.
             </p>
           </div>
         </div>

@@ -36,6 +36,8 @@ export type DailyThresholds = {
 export type DailyPuzzleBlueprint = {
   dateKey: string;
   puzzleNumber: number;
+  sectorIndex: 0 | 1 | 2;
+  isFinale: boolean;
   seed: number;
   title: string;
   wallInscription: string;
@@ -53,6 +55,12 @@ export type DailyPuzzleBlueprint = {
   thresholds: DailyThresholds;
   tiles: readonly (readonly DailyTileKind[])[];
 };
+
+export type DailyRunBlueprint = readonly [
+  DailyPuzzleBlueprint,
+  DailyPuzzleBlueprint,
+  DailyPuzzleBlueprint,
+];
 
 const EPOCH_UTC_MS = Date.UTC(2026, 10, 10); // 2026-11-10 -> 2026-11-11 is #1
 
@@ -227,7 +235,6 @@ function isLayoutValid(
   barrierX: number,
   crossingYs: readonly number[]
 ): boolean {
-  // 1. Barrier closed: West side must reach spawn, nodeA neighbor, and every crossing's West entry
   const westReach = bfsReachable(
     tiles,
     width,
@@ -239,49 +246,56 @@ function isLayoutValid(
   for (const cy of crossingYs) {
     if (!westReach.has(`${barrierX - 1},${cy}`)) return false;
   }
-  // Exit must NOT be reachable when barrier is closed
   if (westReach.has(`${exit.x - 1},${exit.y}`)) return false;
 
-  // 2. Barrier open: must reach nodeB neighbor and exit approach from spawn
-  const fullReach = bfsReachable(
+  const eastReach = bfsReachable(
     tiles,
     width,
     height,
-    spawn,
-    (tile) =>
-      tile === 'floor' ||
-      tile === 'frame' ||
-      tile === 'watcher' ||
-      tile === 'soundgate'
+    { x: exit.x - 1, y: exit.y },
+    (tile) => tile === 'floor'
   );
-  if (!hasAdjacentInSet(nodeB, fullReach)) return false;
-  if (!fullReach.has(`${exit.x - 1},${exit.y}`)) return false;
+  if (!hasAdjacentInSet(nodeB, eastReach)) return false;
   for (const cy of crossingYs) {
-    if (!fullReach.has(`${barrierX + 1},${cy}`)) return false;
+    if (!eastReach.has(`${barrierX + 1},${cy}`)) return false;
   }
   return true;
 }
 
+type GenerateSectorOptions = {
+  sectorIndex?: 0 | 1 | 2;
+  forcedBarrier?: DailyBarrierKind;
+  isFinale?: boolean;
+};
+
 export function generateDailyPuzzle(
-  dateKey: string = getUtcDateKey()
+  dateKey: string = getUtcDateKey(),
+  options: GenerateSectorOptions = {}
 ): DailyPuzzleBlueprint {
   const safeKey = isValidUtcDateKey(dateKey) ? dateKey : getUtcDateKey();
   const puzzleNumber = getPuzzleNumberFromDateKey(safeKey);
-  const seed = hashDateKey(safeKey);
+  const sectorIndex = options.sectorIndex ?? 0;
+  const isFinale = options.isFinale ?? false;
+  const seed = hashDateKey(
+    sectorIndex === 0 ? safeKey : `${safeKey}#S${sectorIndex + 1}`
+  );
   const rng = createRng(seed);
 
   const width = 9;
   const height = 7;
 
-  // Rotate archetypes cleanly while keeping deterministic variety
-  const archetypeIndex = (puzzleNumber + Math.floor(rng() * 6)) % ARCHETYPES.length;
-  const archetype = ARCHETYPES[archetypeIndex] ?? ARCHETYPES[0]!;
+  const matchingArchetypes = options.forcedBarrier
+    ? ARCHETYPES.filter((a) => a.barrier === options.forcedBarrier)
+    : ARCHETYPES;
+  const pool = matchingArchetypes.length > 0 ? matchingArchetypes : ARCHETYPES;
+  const archetype =
+    pool[(puzzleNumber + sectorIndex + Math.floor(rng() * pool.length)) % pool.length] ??
+    pool[0]!;
 
   const barrierX = pick(rng, [4, 5] as const);
   const spawnY = pick(rng, [2, 3, 4] as const);
   const exitY = pick(rng, [1, 2, 3, 4, 5] as const);
 
-  // Choose crossing positions along barrierX
   let crossingYs: number[];
   if (archetype.barrier === 'frame') {
     crossingYs = [pick(rng, [2, 3, 4] as const)];
@@ -294,19 +308,16 @@ export function generateDailyPuzzle(
   const spawn: DailyCoordinates = { x: 1, y: spawnY };
   const exitPosition: DailyCoordinates = { x: width - 1, y: exitY };
 
-  // Place nodeA on West side (x in [2, barrierX - 1], y in [1..5])
   const westCandidates: DailyCoordinates[] = [];
   for (let x = 2; x <= barrierX - 1; x++) {
     for (let y = 1; y <= height - 2; y++) {
       if (x === spawn.x && y === spawn.y) continue;
-      // Avoid blocking a single crossing immediately in front of barrier
       if (x === barrierX - 1 && crossingYs.includes(y)) continue;
       westCandidates.push({ x, y });
     }
   }
   const nodeAPosition = pick(rng, westCandidates);
 
-  // Place nodeB on East side (x in [barrierX + 1, width - 2], y in [1..5])
   const eastCandidates: DailyCoordinates[] = [];
   for (let x = barrierX + 1; x <= width - 2; x++) {
     for (let y = 1; y <= height - 2; y++) {
@@ -335,7 +346,6 @@ export function generateDailyPuzzle(
     })
   );
 
-  // Add 2–4 tactical interior walls that preserve full solvability
   const pillarCandidates: DailyCoordinates[] = [];
   for (let x = 1; x <= width - 2; x++) {
     for (let y = 1; y <= height - 2; y++) {
@@ -351,7 +361,6 @@ export function generateDailyPuzzle(
     }
   }
 
-  // Deterministic Fisher-Yates shuffle on pillarCandidates
   for (let i = pillarCandidates.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     const tmp = pillarCandidates[i]!;
@@ -360,7 +369,7 @@ export function generateDailyPuzzle(
   }
 
   let placedPillars = 0;
-  const maxPillars = 3 + Math.floor(rng() * 3); // 3..5 pillars
+  const maxPillars = 3 + Math.floor(rng() * 3);
   for (const candidate of pillarCandidates) {
     if (placedPillars >= maxPillars) break;
     const row = tiles[candidate.y];
@@ -392,9 +401,13 @@ export function generateDailyPuzzle(
   return {
     dateKey: safeKey,
     puzzleNumber,
+    sectorIndex,
+    isFinale,
     seed,
-    title: archetype.title,
-    wallInscription: archetype.inscription,
+    title: isFinale ? 'SYSTEM EXIT // FINALE' : archetype.title,
+    wallInscription: isFinale
+      ? 'ALIGN OPT + AUD + KEY AT EXIT'
+      : archetype.inscription,
     width,
     height,
     barrierX,
@@ -414,4 +427,32 @@ export function generateDailyPuzzle(
     },
     tiles,
   };
+}
+
+export function generateDailyRun(
+  dateKey: string = getUtcDateKey()
+): DailyRunBlueprint {
+  const safeKey = isValidUtcDateKey(dateKey) ? dateKey : getUtcDateKey();
+  const num = getPuzzleNumberFromDateKey(safeKey);
+  const firstBarrier: DailyBarrierKind = num % 2 === 0 ? 'watcher' : 'soundgate';
+  const secondBarrier: DailyBarrierKind =
+    firstBarrier === 'watcher' ? 'soundgate' : 'watcher';
+
+  const sector1 = generateDailyPuzzle(safeKey, {
+    sectorIndex: 0,
+    forcedBarrier: firstBarrier,
+    isFinale: false,
+  });
+  const sector2 = generateDailyPuzzle(safeKey, {
+    sectorIndex: 1,
+    forcedBarrier: secondBarrier,
+    isFinale: false,
+  });
+  const sector3 = generateDailyPuzzle(safeKey, {
+    sectorIndex: 2,
+    forcedBarrier: 'frame',
+    isFinale: true,
+  });
+
+  return [sector1, sector2, sector3];
 }

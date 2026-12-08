@@ -3,9 +3,11 @@ import {
   canInteractDailyNodeA,
   canInteractDailyNodeB,
   getDailyAudioStatus,
+  getDailyFinaleChecks,
   getDailyTileAt,
   isDailyAdjacent,
   isDailyBrightnessAligned,
+  isDailyExitOpen,
   isDailyKeyAuthorized,
   isDailyMachineReady,
   type DailyGameState,
@@ -75,7 +77,8 @@ export function DailyWorldGrid({
 
   const audioStatus = getDailyAudioStatus(settings, puzzle);
   const keyAuthorized = isDailyKeyAuthorized(settings.interactKey, puzzle);
-  const exitUnlocked = stage === 'powered';
+  const finaleChecks = getDailyFinaleChecks(settings, puzzle);
+  const exitUnlocked = isDailyExitOpen(puzzle, stage, settings);
 
   const adjacentA = isDailyAdjacent(position, puzzle.nodeAPosition);
   const adjacentB = isDailyAdjacent(position, puzzle.nodeBPosition);
@@ -108,7 +111,9 @@ export function DailyWorldGrid({
     }
   } else if (adjacentB) {
     if (stage === 'powered') {
-      contextualHint = 'Circuit powered. Exit is open.';
+      contextualHint = exitUnlocked
+        ? 'Circuit powered. Exit is open.'
+        : 'East powered. Align OPT + AUD + KEY live to open Finale Exit.';
     } else if (stage === 'unlinked') {
       contextualHint = 'No carrier yet. Activate West node first.';
     } else if (canInteractB) {
@@ -121,12 +126,15 @@ export function DailyWorldGrid({
       contextualHint = `Rebind Interact key to [${puzzle.thresholds.requiredKey.toUpperCase()}].`;
     }
   } else if (adjacentExit) {
-    contextualHint = exitUnlocked
-      ? 'The way is open.'
-      : 'Exit sealed. Power the East node first.';
+    if (exitUnlocked) {
+      contextualHint = 'The way is open.';
+    } else if (stage === 'powered' && puzzle.isFinale) {
+      contextualHint = `Finale Gate locked: OPT ${puzzle.thresholds.brightnessThreshold}%+, AUD ${puzzle.thresholds.audioMin}-${puzzle.thresholds.audioMax}%, KEY [${puzzle.thresholds.requiredKey.toUpperCase()}].`;
+    } else {
+      contextualHint = 'Exit sealed. Power the East node first.';
+    }
   }
 
-  // Orthogonal cable geometry from nodeA -> nodeB -> exit
   const ax = puzzle.nodeAPosition.x * 100 + 50;
   const ay = puzzle.nodeAPosition.y * 100 + 50;
   const bx = puzzle.nodeBPosition.x * 100 + 50;
@@ -142,9 +150,9 @@ export function DailyWorldGrid({
 
   return (
     <section
-      key={puzzle.dateKey}
+      key={`${puzzle.dateKey}-${puzzle.sectorIndex}`}
       className="room-scene"
-      aria-label={`Daily Calibration #${puzzle.puzzleNumber}: ${puzzle.title}`}
+      aria-label={`Daily Calibration #${puzzle.puzzleNumber} Sector ${puzzle.sectorIndex + 1}: ${puzzle.title}`}
       data-room="daily"
       data-cross-stage={stage}
     >
@@ -502,7 +510,7 @@ export function DailyWorldGrid({
                         <span className="door-threshold" />
                       </div>
                       <span className="entity-code">
-                        {exitUnlocked ? 'OPEN' : 'SEALED'}
+                        {exitUnlocked ? 'OPEN' : puzzle.isFinale ? 'FINALE' : 'SEALED'}
                       </span>
                     </div>
                   )}
@@ -584,6 +592,19 @@ export function DailyWorldGrid({
           </div>
         </div>
         <div className="nearby-interaction">
+          {puzzle.isFinale && (
+            <div className="finale-pills" aria-label="Finale live settings lock">
+              <span className="finale-pill" data-ready={finaleChecks.optical}>
+                OPT ≥{puzzle.thresholds.brightnessThreshold}%
+              </span>
+              <span className="finale-pill" data-ready={finaleChecks.audio}>
+                AUD {puzzle.thresholds.audioMin}-{puzzle.thresholds.audioMax}%
+              </span>
+              <span className="finale-pill" data-ready={finaleChecks.controls}>
+                KEY [{puzzle.thresholds.requiredKey.toUpperCase()}]
+              </span>
+            </div>
+          )}
           <span
             className="context-text"
             role="status"

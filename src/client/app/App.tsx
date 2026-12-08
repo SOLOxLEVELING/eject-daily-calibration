@@ -4,7 +4,7 @@ import {
   canInteractDailyNodeA,
   canInteractDailyNodeB,
   canMoveDaily,
-  createInitialDailyState,
+  createInitialDailyRunState,
   dailyGameReducer,
   getDailyAudioStatus,
   getDailyNextPosition,
@@ -12,7 +12,7 @@ import {
 } from '../../shared/dailyEngine';
 import { formatDailyResultCard } from '../../shared/dailyFormat';
 import {
-  generateDailyPuzzle,
+  generateDailyRun,
   getUtcDateKey,
   type DailyBindKey,
   type DailyDirection,
@@ -67,21 +67,22 @@ export function App() {
   const [state, dispatch] = useReducer(
     dailyGameReducer,
     undefined,
-    () => createInitialDailyState(generateDailyPuzzle(getUtcDateKey()))
+    () => createInitialDailyRunState(generateDailyRun(getUtcDateKey()))
   );
 
-  // Sync to server-authoritative UTC date if needed when dailyState arrives
+  // Sync to server-authoritative UTC date if needed before first player input
   useEffect(() => {
     if (
       !practiceMode &&
       dailyState.dateKey !== state.puzzle.dateKey &&
+      state.sectorIndex === 0 &&
       state.moves === 0 &&
       state.tweaks === 0 &&
       state.phase === 'playing'
     ) {
       dispatch({
         type: 'RESET',
-        puzzle: generateDailyPuzzle(dailyState.dateKey),
+        sectors: generateDailyRun(dailyState.dateKey),
       });
     }
   }, [
@@ -90,6 +91,7 @@ export function App() {
     state.moves,
     state.phase,
     state.puzzle.dateKey,
+    state.sectorIndex,
     state.tweaks,
   ]);
 
@@ -106,7 +108,6 @@ export function App() {
     stateRef.current = state;
   }, [state]);
 
-  // Live timer while playing
   useEffect(() => {
     if (mode !== 'daily' || state.phase !== 'playing' || settingsOpen) return;
     const id = window.setInterval(() => {
@@ -115,10 +116,8 @@ export function App() {
     return () => window.clearInterval(id);
   }, [mode, state.phase, settingsOpen]);
 
-  // Record completion once per win in Daily mode
   useEffect(() => {
     if (mode !== 'daily' || practiceMode || state.phase !== 'won') return;
-    const winKey = `${state.puzzle.dateKey}:${state.moves}:${elapsedSeconds}`;
     if (recordedWinRef.current === state.puzzle.dateKey) return;
     recordedWinRef.current = state.puzzle.dateKey;
     void recordCompletion({
@@ -127,7 +126,6 @@ export function App() {
       moves: state.moves,
       tweaks: state.tweaks,
     });
-    void winKey;
   }, [
     elapsedSeconds,
     mode,
@@ -221,8 +219,11 @@ export function App() {
       const tile = getDailyTileAt(current.puzzle, target, current.settings);
 
       if (!allowed) playConsoleTone('blocked');
-      else if (tile === 'exit') playConsoleTone('win');
-      else playConsoleTone('step');
+      else if (tile === 'exit') {
+        playConsoleTone(
+          current.sectorIndex >= current.sectors.length - 1 ? 'win' : 'unlock'
+        );
+      } else playConsoleTone('step');
 
       dispatch({ type: 'MOVE', direction });
     },
@@ -288,7 +289,7 @@ export function App() {
     setElapsedSeconds(0);
     dispatch({
       type: 'RESET',
-      puzzle: generateDailyPuzzle(dailyState.dateKey),
+      sectors: generateDailyRun(dailyState.dateKey),
     });
   }
 
@@ -301,13 +302,14 @@ export function App() {
     setElapsedSeconds(0);
     dispatch({
       type: 'RESET',
-      puzzle: generateDailyPuzzle(randomPracticeDateKey(nextOffset)),
+      sectors: generateDailyRun(randomPracticeDateKey(nextOffset)),
     });
   }
 
   async function handleCopyResult() {
     const text = formatDailyResultCard({
       puzzle: state.puzzle,
+      sectorsCount: state.sectors.length,
       timeSeconds: Math.max(1, elapsedSeconds),
       moves: state.moves,
       tweaks: state.tweaks,
@@ -375,6 +377,7 @@ export function App() {
         streak={dailyState.streak}
         practiceMode={practiceMode}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenCampaign={() => setMode('campaign')}
       />
       <main
         ref={sceneRef}
@@ -447,6 +450,7 @@ export function App() {
             dispatch({ type: 'RESET' });
           }}
           onStartPractice={startPracticeSeed}
+          onOpenCampaign={() => setMode('campaign')}
         />
       )}
     </div>

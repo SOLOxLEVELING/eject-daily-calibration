@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   canMoveDaily,
+  createInitialDailyRunState,
   createInitialDailyState,
   dailyGameReducer,
+  isDailyExitOpen,
   type DailyGameState,
 } from './dailyEngine';
 import {
-  generateDailyPuzzle,
+  generateDailyRun,
   getUtcDateKey,
   type DailyCoordinates,
   type DailyDirection,
@@ -89,10 +91,10 @@ function openBarrier(state: DailyGameState): DailyGameState {
   return dailyGameReducer(state, { type: 'SET_MUTED', value: true });
 }
 
-function solveDailyPuzzle(puzzle: DailyPuzzleBlueprint): DailyGameState {
-  let state = createInitialDailyState(puzzle);
+function solveCurrentSector(initial: DailyGameState): DailyGameState {
+  let state = initial;
+  const puzzle = state.puzzle;
 
-  // Step 1: Walk adjacent to West Node A
   const pathToA = findPath(
     state,
     (p) =>
@@ -100,17 +102,18 @@ function solveDailyPuzzle(puzzle: DailyPuzzleBlueprint): DailyGameState {
         Math.abs(p.y - puzzle.nodeAPosition.y) ===
       1
   );
-  expect(pathToA, `${puzzle.dateKey} path to nodeA`).not.toBeNull();
+  expect(
+    pathToA,
+    `${puzzle.dateKey}#${puzzle.sectorIndex + 1} path to nodeA`
+  ).not.toBeNull();
   for (const dir of pathToA ?? []) {
     state = dailyGameReducer(state, { type: 'MOVE', direction: dir });
   }
 
-  // Step 2: Tune for Node A and interact
   state = tuneForMechanic(state, puzzle.nodeAMechanic);
   state = dailyGameReducer(state, { type: 'INTERACT' });
   expect(state.stage).toBe('routed');
 
-  // Step 3: Open barrier and walk adjacent to East Node B
   state = openBarrier(state);
   const pathToB = findPath(
     state,
@@ -119,91 +122,136 @@ function solveDailyPuzzle(puzzle: DailyPuzzleBlueprint): DailyGameState {
         Math.abs(p.y - puzzle.nodeBPosition.y) ===
       1
   );
-  expect(pathToB, `${puzzle.dateKey} path to nodeB`).not.toBeNull();
+  expect(
+    pathToB,
+    `${puzzle.dateKey}#${puzzle.sectorIndex + 1} path to nodeB`
+  ).not.toBeNull();
   for (const dir of pathToB ?? []) {
     state = dailyGameReducer(state, { type: 'MOVE', direction: dir });
   }
 
-  // Step 4: Tune for Node B and interact
   state = tuneForMechanic(state, puzzle.nodeBMechanic);
   state = dailyGameReducer(state, { type: 'INTERACT' });
   expect(state.stage).toBe('powered');
 
-  // Step 5: Walk onto Exit
+  if (puzzle.isFinale) {
+    state = tuneForMechanic(state, 'optical');
+    state = tuneForMechanic(state, 'audio');
+    state = tuneForMechanic(state, 'controls');
+    expect(isDailyExitOpen(puzzle, state.stage, state.settings)).toBe(true);
+  }
+
   const pathToExit = findPath(
     state,
     (p) => p.x === puzzle.exitPosition.x && p.y === puzzle.exitPosition.y
   );
-  expect(pathToExit, `${puzzle.dateKey} path to exit`).not.toBeNull();
+  expect(
+    pathToExit,
+    `${puzzle.dateKey}#${puzzle.sectorIndex + 1} path to exit`
+  ).not.toBeNull();
   for (const dir of pathToExit ?? []) {
     state = dailyGameReducer(state, { type: 'MOVE', direction: dir });
   }
   return state;
 }
 
+function solveDailyPuzzle(puzzle: DailyPuzzleBlueprint): DailyGameState {
+  return solveCurrentSector(createInitialDailyState(puzzle));
+}
+
 describe('Deterministic Daily Calibration Generator', () => {
-  it('generates identical puzzles for the same UTC date key and distinct puzzles across dates', () => {
-    const a1 = generateDailyPuzzle('2026-12-06');
-    const a2 = generateDailyPuzzle('2026-12-06');
-    const b = generateDailyPuzzle('2026-12-07');
+  it('generates identical 3-sector runs for the same UTC date key and distinct runs across dates', () => {
+    const a1 = generateDailyRun('2026-12-06');
+    const a2 = generateDailyRun('2026-12-06');
+    const b = generateDailyRun('2026-12-07');
     expect(a1).toEqual(a2);
-    expect(a1.puzzleNumber).toBe(26);
-    expect(b.puzzleNumber).toBe(27);
-    expect(a1.seed).not.toBe(b.seed);
+    expect(a1[0].puzzleNumber).toBe(26);
+    expect(b[0].puzzleNumber).toBe(27);
+    expect(a1[0].seed).not.toBe(b[0].seed);
+    expect(a1[2].isFinale).toBe(true);
+    expect(a1[2].barrierKind).toBe('frame');
+    expect(a1[0].barrierKind).not.toBe(a1[1].barrierKind);
   });
 
-  it('solves 90 consecutive daily seeds cleanly with zero softlocks from any floor/crossing tile', () => {
+  it('solves 90 consecutive 3-sector daily runs cleanly with zero softlocks and live Finale Gate enforcement', () => {
     const startMs = Date.UTC(2026, 10, 11); // 2026-11-11 (#1)
     const seenArchetypes = new Set<string>();
 
     for (let offset = 0; offset < 90; offset++) {
       const dateKey = getUtcDateKey(new Date(startMs + offset * 86_400_000));
-      const puzzle = generateDailyPuzzle(dateKey);
+      const run = generateDailyRun(dateKey);
 
-      expect(puzzle.nodeAMechanic).not.toBe(puzzle.nodeBMechanic);
-      expect(puzzle.nodeAPosition.x).toBeLessThan(puzzle.barrierX);
-      expect(puzzle.nodeBPosition.x).toBeGreaterThan(puzzle.barrierX);
-      seenArchetypes.add(
-        `${puzzle.nodeAMechanic}:${puzzle.barrierKind}:${puzzle.nodeBMechanic}`
-      );
+      for (const puzzle of run) {
+        expect(puzzle.nodeAMechanic).not.toBe(puzzle.nodeBMechanic);
+        expect(puzzle.nodeAPosition.x).toBeLessThan(puzzle.barrierX);
+        expect(puzzle.nodeBPosition.x).toBeGreaterThan(puzzle.barrierX);
+        seenArchetypes.add(
+          `${puzzle.nodeAMechanic}:${puzzle.barrierKind}:${puzzle.nodeBMechanic}`
+        );
 
-      // Full end-to-end simulation via reducer
-      const finalState = solveDailyPuzzle(puzzle);
-      expect(finalState.phase).toBe('won');
-      expect(finalState.moves).toBeGreaterThan(0);
+        const singleState = solveDailyPuzzle(puzzle);
+        expect(singleState.phase).toBe('won');
 
-      // Softlock check: toggling settings while occupying any traversable tile never strands OP-01
-      const openState = openBarrier(createInitialDailyState(puzzle));
-      puzzle.tiles.forEach((row, y) => {
-        row.forEach((tile, x) => {
-          if (
-            tile !== 'floor' &&
-            tile !== 'frame' &&
-            tile !== 'watcher' &&
-            tile !== 'soundgate'
-          ) {
-            return;
-          }
-          let probe: DailyGameState = {
-            ...openState,
-            position: { x, y },
-          };
-          for (const action of [
-            { type: 'SET_BRIGHTNESS', value: 100 },
-            { type: 'SET_BRIGHTNESS', value: 10 },
-            { type: 'SET_MUTED', value: false },
-            { type: 'SET_MUTED', value: true },
-            { type: 'SET_WINDOW_MODE', value: 'framed' },
-            { type: 'SET_WINDOW_MODE', value: 'borderless' },
-          ] as const) {
-            probe = dailyGameReducer(probe, action);
-            expect(
-              canMoveDaily(puzzle, probe.position, probe.stage, probe.settings),
-              `softlock at ${dateKey} (${x},${y}) after ${action.type}`
-            ).toBe(true);
-          }
+        // Softlock check on every traversable tile
+        const openState = openBarrier(createInitialDailyState(puzzle));
+        puzzle.tiles.forEach((row, y) => {
+          row.forEach((tile, x) => {
+            if (
+              tile !== 'floor' &&
+              tile !== 'frame' &&
+              tile !== 'watcher' &&
+              tile !== 'soundgate'
+            ) {
+              return;
+            }
+            let probe: DailyGameState = {
+              ...openState,
+              position: { x, y },
+            };
+            for (const action of [
+              { type: 'SET_BRIGHTNESS', value: 100 },
+              { type: 'SET_BRIGHTNESS', value: 10 },
+              { type: 'SET_MUTED', value: false },
+              { type: 'SET_MUTED', value: true },
+              { type: 'SET_WINDOW_MODE', value: 'framed' },
+              { type: 'SET_WINDOW_MODE', value: 'borderless' },
+            ] as const) {
+              probe = dailyGameReducer(probe, action);
+              expect(
+                canMoveDaily(puzzle, probe.position, probe.stage, probe.settings),
+                `softlock at ${dateKey}#${puzzle.sectorIndex + 1} (${x},${y}) after ${action.type}`
+              ).toBe(true);
+            }
+          });
         });
+      }
+
+      // Full continuous 3-sector run (carrying settings between sectors)
+      let runState = createInitialDailyRunState(run);
+      runState = solveCurrentSector(runState);
+      expect(runState.sectorIndex).toBe(1);
+      expect(runState.phase).toBe('playing');
+
+      runState = solveCurrentSector(runState);
+      expect(runState.sectorIndex).toBe(2);
+      expect(runState.phase).toBe('playing');
+
+      // Finale Sector 3: verify Finale Gate refuses exit if muted even when powered
+      const mutedFinale = dailyGameReducer(runState, {
+        type: 'SET_MUTED',
+        value: true,
       });
+      expect(
+        isDailyExitOpen(
+          mutedFinale.puzzle,
+          'powered',
+          mutedFinale.settings
+        )
+      ).toBe(false);
+
+      runState = solveCurrentSector(runState);
+      expect(runState.phase).toBe('won');
+      expect(runState.moves).toBeGreaterThan(10);
     }
 
     expect(seenArchetypes.size).toBeGreaterThanOrEqual(6);

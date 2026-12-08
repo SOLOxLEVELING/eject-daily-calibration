@@ -24,16 +24,16 @@ export function formatDailyResultCard(params: {
     DailyPuzzleBlueprint,
     'puzzleNumber' | 'dateKey' | 'nodeAMechanic' | 'barrierKind' | 'nodeBMechanic'
   >;
+  sectorsCount?: number;
   timeSeconds: number;
   moves: number;
   tweaks: number;
   streak: number;
 }): string {
-  const { puzzle, timeSeconds, moves, tweaks, streak } = params;
-  const tags = [
-    puzzle.nodeAMechanic.toUpperCase(),
-    puzzle.barrierKind.toUpperCase(),
-    puzzle.nodeBMechanic.toUpperCase(),
-  ].join(' -> ');
-  return `EJECT // Daily Calibration #${puzzle.puzzleNumber} (${puzzle.dateKey})\nEscaped in ${formatDuration(timeSeconds)} · ${moves} moves · ${tweaks} tweaks · Streak: ${Math.max(1, streak)}d\nSystems: [${tags}]`;
+  const { puzzle, sectorsCount = 3, timeSeconds, moves, tweaks, streak } = params;
+  const sectorLabel =
+    sectorsCount > 1
+      ? `${sectorsCount}/${sectorsCount} Sectors`
+      : `${puzzle.nodeAMechanic.toUpperCase()} -> ${puzzle.barrierKind.toUpperCase()} -> ${puzzle.nodeBMechanic.toUpperCase()}`;
+  return `EJECT // Daily Calibration #${puzzle.puzzleNumber} (${puzzle.dateKey})\n${sectorLabel} Cleared · ${formatDuration(timeSeconds)} · ${moves} moves · ${tweaks} tweaks · Streak: ${Math.max(1, streak)}d\nSystems: [BRIGHTNESS · AUDIO · KEYBIND · WATCHER · SILENCE · FRAME]`;
 }

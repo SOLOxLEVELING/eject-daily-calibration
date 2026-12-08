@@ -1,4 +1,8 @@
-import type { DailyGameState } from '../../shared/dailyEngine';
+import {
+  getDailyFinaleChecks,
+  isDailyExitOpen,
+  type DailyGameState,
+} from '../../shared/dailyEngine';
 import { formatDuration } from '../../shared/dailyFormat';
 
 type DailyHudProps = {
@@ -7,6 +11,7 @@ type DailyHudProps = {
   streak: number;
   practiceMode: boolean;
   onOpenSettings: () => void;
+  onOpenCampaign: () => void;
 };
 
 export function DailyHud({
@@ -15,8 +20,12 @@ export function DailyHud({
   streak,
   practiceMode,
   onOpenSettings,
+  onOpenCampaign,
 }: DailyHudProps) {
-  const { puzzle, stage } = state;
+  const { puzzle, stage, settings, sectorIndex, sectors } = state;
+  const totalSectors = sectors.length;
+  const exitOpen = isDailyExitOpen(puzzle, stage, settings);
+  const finaleChecks = getDailyFinaleChecks(settings, puzzle);
 
   let objective = 'Activate the West node, then follow the cable east.';
   if (stage === 'routed') {
@@ -27,7 +36,14 @@ export function DailyHud({
           ? 'Carrier routed. Mute audio to pass the silent crossing.'
           : 'Carrier routed. Switch Window Mode to Borderless.';
   } else if (stage === 'powered') {
-    objective = 'Circuit powered. Step onto the open Exit.';
+    if (puzzle.isFinale && !exitOpen) {
+      objective = `Align live at Exit: OPT ${finaleChecks.optical ? '✓' : '·'} AUD ${finaleChecks.audio ? '✓' : '·'} KEY ${finaleChecks.controls ? '✓' : '·'}`;
+    } else {
+      objective =
+        sectorIndex < totalSectors - 1
+          ? `Circuit powered. Step onto Exit for Sector 0${sectorIndex + 2}.`
+          : 'Finale Gate OPEN. Step onto the Exit to escape.';
+    }
   }
 
   return (
@@ -40,8 +56,8 @@ export function DailyHud({
         <h1 className="hud-chamber">
           <span className="hud-progress">
             {practiceMode
-              ? `PRACTICE #${puzzle.puzzleNumber}`
-              : `DAILY #${puzzle.puzzleNumber}`}
+              ? `PRACTICE #${puzzle.puzzleNumber} · ${sectorIndex + 1}/${totalSectors}`
+              : `DAILY #${puzzle.puzzleNumber} · ${sectorIndex + 1}/${totalSectors}`}
           </span>
           {puzzle.title}
         </h1>
@@ -54,6 +70,15 @@ export function DailyHud({
           {formatDuration(elapsedSeconds)}
           {streak > 0 ? ` · S${streak}` : ''}
         </span>
+        <button
+          type="button"
+          className="console-btn hud-story-btn"
+          onClick={onOpenCampaign}
+          title="Play the original 6-chamber Story Mode"
+          data-testid="hud-story-btn"
+        >
+          Story
+        </button>
         <button
           type="button"
           className="console-btn settings-shortcut"
